@@ -87,6 +87,53 @@ class PawfitApiClient:
         self.requests_today += 1
         self.last_request = now
 
+    def _log_response(self, stage, outcome, status=None, data=None):
+        """Log an allowlist of protocol metadata, never response text or values.
+
+        Pawfit's free-text message can echo credentials or personal data. Only
+        a bounded integer messageId is useful/safe to retain from that reply.
+        """
+        body = data if isinstance(data, dict) else {}
+        code = body.get("messageId")
+        if type(code) is not int or not -1_000_000 <= code <= 1_000_000:
+            code = "unavailable"
+        success = body.get("success")
+        if type(success) is not bool:
+            success = "unavailable"
+        payload = body.get("data")
+        kind = (
+            "object"
+            if isinstance(payload, dict)
+            else "list"
+            if isinstance(payload, list)
+            else "null"
+            if payload is None
+            else "other"
+        )
+        fields = payload if isinstance(payload, dict) else {}
+        log = self._logger.debug if outcome == "accepted" else self._logger.warning
+        log(
+            "Pawfit diagnostic: stage=%s outcome=%s http_status=%s "
+            "success=%s message_id=%s data_type=%s "
+            "user_id_present=%s session_id_present=%s",
+            stage,
+            outcome,
+            status,
+            success,
+            code,
+            kind,
+            bool(fields.get("userId")),
+            bool(fields.get("sessionId")),
+        )
+
+    async def _decode_response(self, response, stage):
+        """Retain failure location without logging malformed private bodies."""
+        try:
+            return self._decode_json(await self._read_text(response))
+        except PawfitInvalidResponseError:
+            self._log_response(stage, "invalid_response", response.status)
+            raise
+
     async def async_login(self):
         async with self._auth_lock:
             return await self._async_login_unlocked()
@@ -107,11 +154,15 @@ class PawfitApiClient:
                 headers={"User-Agent": USER_AGENT},
                 timeout=REQUEST_TIMEOUT,
             ) as response:
+                if not 200 <= response.status < 300:
+                    self._log_response("login", "http_error", response.status)
                 self._check_status(response.status)
-                data = self._decode_json(await self._read_text(response))
+                data = await self._decode_response(response, "login")
         except (aiohttp.ClientError, TimeoutError):
+            self._log_response("login", "connection_error")
             raise PawfitConnectionError("Pawfit login connection failed") from None
         if data.get("success") is not True:
+            self._log_response("login", "rejected", response.status, data)
             raise PawfitAuthenticationError("Pawfit rejected the login")
         payload = data.get("data")
         if (
@@ -119,9 +170,11 @@ class PawfitApiClient:
             or not payload.get("userId")
             or not payload.get("sessionId")
         ):
+            self._log_response("login", "missing_session_fields", response.status, data)
             raise PawfitInvalidResponseError(
                 "Pawfit login response is missing account/session fields"
             )
+        self._log_response("login", "accepted", response.status, data)
         self._user_id = str(payload["userId"])
         self._token = str(payload["sessionId"])
         return {"userId": self._user_id, "sessionId": self._token}
@@ -173,7 +226,14 @@ class PawfitApiClient:
         return {**(params or {}), "sign": self._get_sign(**sign_params)}
 
     async def _request_with_reauth(
-        self, method, url, headers, append_auth=True, sign_params=None, **kwargs
+        self,
+        method,
+        url,
+        headers,
+        append_auth=True,
+        sign_params=None,
+        diagnostic_stage="authenticated_request",
+        **kwargs,
     ):
         if self._token is None:
             await self._async_reauthenticate(None)
@@ -191,6 +251,7 @@ class PawfitApiClient:
                     method, request_url, headers=headers, params=params, **kwargs
                 )
             except (aiohttp.ClientError, TimeoutError):
+                self._log_response(diagnostic_stage, "connection_error")
                 raise PawfitConnectionError(
                     "Pawfit request connection failed"
                 ) from None
@@ -198,10 +259,13 @@ class PawfitApiClient:
         token = self._token
         response = await request_once()
         if response.status in (401, 403):
+            self._log_response(diagnostic_stage, "session_refresh", response.status)
             response.release()
             await self._async_reauthenticate(token)
             response = await request_once()
         try:
+            if not 200 <= response.status < 300:
+                self._log_response(diagnostic_stage, "http_error", response.status)
             self._check_status(response.status)
         except (PawfitApiError, PawfitAuthenticationError, PawfitRateLimitError):
             response.release()
@@ -209,16 +273,19 @@ class PawfitApiClient:
         return response
 
     async def _json_request(self, endpoint, params=None, sign_params=None):
+        stage = "shared_trackers" if endpoint == "listpetinvitee" else "account_data"
         response = await self._request_with_reauth(
             "GET",
             BASE_URL + endpoint + "/1/1",
             {"User-Agent": USER_AGENT},
             params=params,
             sign_params=sign_params,
+            diagnostic_stage=stage,
         )
         try:
-            data = self._decode_json(await self._read_text(response))
+            data = await self._decode_response(response, stage)
             if data.get("success") is not True:
+                self._log_response(stage, "rejected", response.status, data)
                 raise PawfitApiError("Pawfit reported an unsuccessful request")
             return data.get("data")
         finally:

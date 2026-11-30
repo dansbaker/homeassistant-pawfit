@@ -68,6 +68,21 @@ With two trackers, the scheduled requests total about **1,632 per day**, excludi
 
 Report problems in [GitHub issues](https://github.com/dansbaker/homeassistant-pawfit/issues). Include your Home Assistant version, integration version, tracker model, expected behaviour, last-seen time and whether data is marked stale/cached. For Locate, include `last_result` and `cleanup_pending`. Remove account details, tokens, tracker identifiers and precise coordinates from anything you share. Do not post passwords or raw authenticated API URLs.
 
+### Shareable authentication diagnostics
+
+If the app accepts your login but Home Assistant reports rejected credentials, enable debug logging on **Settings → Devices & services → Pawfit → Enable debug logging**. Retry setup or reauthentication once, then disable debug logging to download the log. Repeated retries or app logins may interfere with diagnosis; a temporary vendor-side restriction is possible but is not confirmed by a generic authentication error.
+
+Share only lines containing **`Pawfit diagnostic:`**, together with your Home Assistant/integration versions and whether this is a separate invited account. These lines record only fixed request stages/outcomes, HTTP status, a bounded numeric Pawfit `messageId`, response data type, and booleans indicating whether session fields were present. They omit passwords, email addresses, account/pet/tracker IDs, session tokens, signatures, URLs, raw bodies, free-text vendor messages and location data. Other lines in a downloaded Home Assistant log may still contain private information; inspect them before sharing.
+
+Examples (synthetic):
+
+```text
+Pawfit diagnostic: stage=login outcome=accepted http_status=200 success=True message_id=unavailable data_type=object user_id_present=True session_id_present=True
+Pawfit diagnostic: stage=shared_trackers outcome=http_error http_status=403 success=unavailable message_id=unavailable data_type=null user_id_present=False session_id_present=False
+```
+
+`login` identifies the sign-in request; `shared_trackers` identifies the subsequent shared-pet request. `session_refresh` means a request returned 401/403 and the existing one-time reauthentication path was triggered. A numeric vendor error code helps correlate reports, but does not by itself prove a bad password or a temporary lockout. Success lines require debug logging; failure diagnostics also appear at warning level.
+
 The integration uses a reverse-engineered cloud API, which may change. Hardware behaviour still needs testing on different tracker models. Please use the Pawfit app for time-critical tracking.
 
 See [0.5.0 release notes](docs/releases/0.5.0.md) and the [review record](docs/community-review.md) for the imported work, fixes and remaining limitations.

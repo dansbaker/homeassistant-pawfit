@@ -265,3 +265,88 @@ async def test_corrupt_activity_zip_releases_response(api, body):
     with pytest.raises(PawfitInvalidResponseError):
         await api.async_get_activity_stats("1")
     r.release.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "code", [501, "private-user", True, {"secret": "private-password"}, 10**30]
+)
+async def test_login_diagnostics_allowlist_excludes_private_response_data(
+    api, caplog, code
+):
+    """Even vendor messages echoing secrets must never reach logs."""
+    import logging
+
+    payload = {
+        "success": False,
+        "messageId": code,
+        "message": "private-user private-password PRIVATE location 51.2345 token",
+        "data": {
+            "userId": "PRIVATE-account",
+            "sessionId": "PRIVATE-token",
+            "pet": "PRIVATE-pet",
+        },
+        "PRIVATE-field-name": "PRIVATE-value",
+    }
+    login_response(api, response(payload))
+    with caplog.at_level(logging.DEBUG, logger="custom_components.pawfit.pawfit_api"):
+        with pytest.raises(PawfitAuthenticationError):
+            await api.async_login()
+    text = caplog.text
+    assert "stage=login outcome=rejected http_status=200" in text
+    assert (
+        f"message_id={501 if type(code) is int and code == 501 else 'unavailable'}"
+        in text
+    )
+    assert "user_id_present=True session_id_present=True" in text
+    for value in (
+        "private-user",
+        "private-password",
+        "PRIVATE",
+        "51.2345",
+        "pawfitapi.latsen.com",
+        "sign=",
+    ):
+        assert value not in text
+
+
+async def test_success_then_shared_tracker_failure_is_distinguishable(api, caplog):
+    import logging
+
+    api._token = None
+    login_response(
+        api,
+        response(
+            {
+                "success": True,
+                "data": {"userId": "PRIVATE-user", "sessionId": "PRIVATE-session"},
+            }
+        ),
+    )
+    api._session.request.return_value = response(
+        {"success": False, "messageId": 501, "message": "PRIVATE denial"}
+    )
+    with caplog.at_level(logging.DEBUG, logger="custom_components.pawfit.pawfit_api"):
+        with pytest.raises(PawfitApiError):
+            await api.async_get_trackers()
+    assert "stage=login outcome=accepted" in caplog.text
+    assert "stage=shared_trackers outcome=rejected" in caplog.text
+    assert "message_id=501" in caplog.text
+    assert "PRIVATE" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "status,text,outcome",
+    [
+        (403, "PRIVATE", "http_error"),
+        (200, "PRIVATE not json", "invalid_response"),
+        (200, '{"success":true,"data":{}}', "missing_session_fields"),
+    ],
+)
+async def test_login_diagnostics_for_http_and_shape_errors(
+    api, caplog, status, text, outcome
+):
+    login_response(api, response(status=status, text=text))
+    with pytest.raises((PawfitAuthenticationError, PawfitInvalidResponseError)):
+        await api.async_login()
+    assert f"stage=login outcome={outcome}" in caplog.text
+    assert "PRIVATE" not in caplog.text
