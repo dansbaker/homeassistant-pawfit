@@ -143,10 +143,15 @@ async def test_legacy_duplicate_check_catches_renamed_account_id(hass, pawfit):
 
 
 @pytest.mark.parametrize("reauth", [False, True])
-async def test_validated_login_is_reused_through_real_setup(hass, pawfit, reauth):
+async def test_validated_login_is_reused_through_real_setup(
+    hass, pawfit, reauth, caplog
+):
     """A vendor rejecting a second login must not break successful setup."""
     from homeassistant.config_entries import ConfigEntryState
 
+    import logging
+
+    caplog.set_level(logging.INFO, logger="custom_components.pawfit.pawfit_api")
     original = pawfit._respond
 
     def reject_repeat(endpoint, method, url):
@@ -185,6 +190,17 @@ async def test_validated_login_is_reused_through_real_setup(hass, pawfit, reauth
     assert entry.state == ConfigEntryState.LOADED
     assert pawfit.count("login") == 1
     assert pawfit.count("listpetinvitee") == 1
+    accepted = [
+        r.message for r in caplog.records if "stage=login outcome=accepted" in r.message
+    ]
+    assert len(accepted) == 1
+    context = "reauth_validation" if reauth else "setup_validation"
+    assert f"context={context} login_attempt=1 login_reason=explicit" in accepted[0]
+    assert any(
+        "stage=login outcome=session_reused" in r.message
+        and "context=entry_setup" in r.message
+        for r in caplog.records
+    )
     assert entry.data == {"username": "a", "password": "b", "userId": "u1"}
     assert f"{DOMAIN}_pending_client" not in hass.data
     # The handoff is single-use, not a persistent session cache.

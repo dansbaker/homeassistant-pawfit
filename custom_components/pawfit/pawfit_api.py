@@ -62,13 +62,18 @@ def calculate_api_sign(
 class PawfitApiClient:
     """Bounded, signed requests with one token refresh and no private payload logging."""
 
-    def __init__(self, username, password, session, now_fn=None):
+    def __init__(
+        self, username, password, session, now_fn=None, auth_context="runtime"
+    ):
         self._username = username
         self._password = password
         self._session = session
         self._token = None
         self._user_id = None
         self._auth_lock = asyncio.Lock()
+        self._login_attempt = 0
+        self._login_reason = "none"
+        self.set_auth_context(auth_context)
         self._logger = logging.getLogger(__name__)
         self._now = now_fn or datetime.now
         self.counting_since = self._now()
@@ -76,6 +81,19 @@ class PawfitApiClient:
         self.request_count = 0
         self.requests_today = 0
         self.last_request = None
+
+    def set_auth_context(self, context):
+        """Only fixed lifecycle labels may reach shareable diagnostics."""
+        self._auth_context = (
+            context
+            if context
+            in ("runtime", "setup_validation", "reauth_validation", "entry_setup")
+            else "runtime"
+        )
+
+    def log_session_reused(self):
+        """Record the one-time handoff without exposing session contents."""
+        self._log_response("login", "session_reused")
 
     def _count_request(self):
         now = self._now()
@@ -111,11 +129,15 @@ class PawfitApiClient:
             else "other"
         )
         fields = payload if isinstance(payload, dict) else {}
-        log = self._logger.debug if outcome == "accepted" else self._logger.warning
+        if stage == "login" and outcome in ("accepted", "started", "session_reused"):
+            log = self._logger.info
+        else:
+            log = self._logger.debug if outcome == "accepted" else self._logger.warning
         log(
             "Pawfit diagnostic: stage=%s outcome=%s http_status=%s "
             "success=%s message_id=%s data_type=%s "
-            "user_id_present=%s session_id_present=%s",
+            "user_id_present=%s session_id_present=%s "
+            "context=%s login_attempt=%s login_reason=%s",
             stage,
             outcome,
             status,
@@ -124,6 +146,9 @@ class PawfitApiClient:
             kind,
             bool(fields.get("userId")),
             bool(fields.get("sessionId")),
+            self._auth_context,
+            self._login_attempt,
+            self._login_reason,
         )
 
     async def _decode_response(self, response, stage):
@@ -138,7 +163,10 @@ class PawfitApiClient:
         async with self._auth_lock:
             return await self._async_login_unlocked()
 
-    async def _async_login_unlocked(self):
+    async def _async_login_unlocked(self, reason="explicit"):
+        self._login_attempt += 1
+        self._login_reason = reason
+        self._log_response("login", "started")
         timestamp = int(time.time() * 1000)
         form = {
             "user": self._username,
@@ -182,7 +210,11 @@ class PawfitApiClient:
     async def _async_reauthenticate(self, previous_token):
         async with self._auth_lock:
             if self._token == previous_token:
-                await self._async_login_unlocked()
+                await self._async_login_unlocked(
+                    reason="missing_session"
+                    if previous_token is None
+                    else "session_refresh"
+                )
 
     @staticmethod
     def _check_status(status):

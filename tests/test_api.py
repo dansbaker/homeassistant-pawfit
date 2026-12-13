@@ -350,3 +350,13 @@ async def test_login_diagnostics_for_http_and_shape_errors(
         await api.async_login()
     assert f"stage=login outcome={outcome}" in caplog.text
     assert "PRIVATE" not in caplog.text
+
+
+async def test_auth_logging_rejects_private_context_labels(api, caplog):
+    import logging
+
+    api.set_auth_context("PRIVATE_CONTEXT")
+    with caplog.at_level(logging.INFO, logger="custom_components.pawfit.pawfit_api"):
+        api.log_session_reused()
+    assert "context=runtime" in caplog.text
+    assert "PRIVATE_CONTEXT" not in caplog.text

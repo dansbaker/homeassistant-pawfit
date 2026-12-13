@@ -20,6 +20,11 @@ class PawfitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             user_input["password"],
             async_get_clientsession(self.hass),
             now_fn=dt_util.now,
+            auth_context=(
+                "reauth_validation"
+                if self.context.get("source") == config_entries.SOURCE_REAUTH
+                else "setup_validation"
+            ),
         )
         login = await client.async_login()
         self._validated_client = client

@@ -27,12 +27,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         and pending[1] == str(entry.data.get("userId"))
     ):
         client = pending[2]
+        client.set_auth_context("entry_setup")
+        client.log_session_reused()
     else:
         client = PawfitApiClient(
             entry.data["username"],
             entry.data["password"],
             async_get_clientsession(hass),
             now_fn=dt_util.now,
+            auth_context="entry_setup",
         )
 
     # Get trackers and create coordinator
