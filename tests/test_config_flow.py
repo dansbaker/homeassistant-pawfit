@@ -140,3 +140,57 @@ async def test_legacy_duplicate_check_catches_renamed_account_id(hass, pawfit):
     )
     assert result["type"] == "abort"
     assert result["reason"] in ("already_configured", "single_instance_allowed")
+
+
+@pytest.mark.parametrize("reauth", [False, True])
+async def test_validated_login_is_reused_through_real_setup(hass, pawfit, reauth):
+    """A vendor rejecting a second login must not break successful setup."""
+    from homeassistant.config_entries import ConfigEntryState
+
+    original = pawfit._respond
+
+    def reject_repeat(endpoint, method, url):
+        if endpoint == "login" and pawfit.login_number:
+            pawfit.reject_login = True
+        return original(endpoint, method, url)
+
+    pawfit._respond = reject_repeat
+    if reauth:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            unique_id="u1",
+            data={"username": "a", "password": "old", "userId": "u1"},
+        )
+        entry.add_to_hass(hass)
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_REAUTH,
+                "entry_id": entry.entry_id,
+            },
+            data=entry.data,
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"username": "a", "password": "b"}
+        )
+        assert result["reason"] == "reauth_successful"
+    else:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_USER},
+            data={"username": "a", "password": "b"},
+        )
+        entry = result["result"]
+    await hass.async_block_till_done()
+    assert entry.state == ConfigEntryState.LOADED
+    assert pawfit.count("login") == 1
+    assert pawfit.count("listpetinvitee") == 1
+    assert entry.data == {"username": "a", "password": "b", "userId": "u1"}
+    assert f"{DOMAIN}_pending_client" not in hass.data
+    # The handoff is single-use, not a persistent session cache.
+    pawfit.reject_login = False
+    pawfit._respond = original
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert pawfit.count("login") == 2
+    assert entry.state == ConfigEntryState.LOADED

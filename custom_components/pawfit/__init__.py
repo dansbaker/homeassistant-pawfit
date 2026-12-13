@@ -18,15 +18,22 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Pawfit from a config entry."""
-    # Create the API client. Fork change: HA's shared HTTP session (upstream
-    # opened a new one on every setup and never closed it), and HA's clock
-    # for the daily request count.
-    client = PawfitApiClient(
-        entry.data["username"],
-        entry.data["password"],
-        async_get_clientsession(hass),
-        now_fn=dt_util.now,
-    )
+    # Consume the flow's authenticated client exactly once. Tokens remain in
+    # memory only; ordinary restarts/reloads create a fresh client and log in.
+    pending = hass.data.pop(f"{DOMAIN}_pending_client", None)
+    if (
+        pending is not None
+        and pending[0] == {k: entry.data[k] for k in ("username", "password")}
+        and pending[1] == str(entry.data.get("userId"))
+    ):
+        client = pending[2]
+    else:
+        client = PawfitApiClient(
+            entry.data["username"],
+            entry.data["password"],
+            async_get_clientsession(hass),
+            now_fn=dt_util.now,
+        )
 
     # Get trackers and create coordinator
     try:
