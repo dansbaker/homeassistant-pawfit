@@ -1,5 +1,7 @@
 """The Pawfit integration."""
 
+import logging
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
@@ -13,6 +15,8 @@ from .const import DOMAIN
 from .exceptions import PawfitAuthenticationError, PawfitError
 
 
+_LOGGER = logging.getLogger(__name__)
+
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
@@ -21,11 +25,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Consume the flow's authenticated client exactly once. Tokens remain in
     # memory only; ordinary restarts/reloads create a fresh client and log in.
     pending = hass.data.pop(f"{DOMAIN}_pending_client", None)
+    handoff_reason = "absent" if pending is None else "mismatch"
     if (
         pending is not None
         and pending[0] == {k: entry.data[k] for k in ("username", "password")}
         and pending[1] == str(entry.data.get("userId"))
     ):
+        handoff_reason = "reused"
         client = pending[2]
         client.set_auth_context("entry_setup")
         client.log_session_reused()
@@ -37,6 +43,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             now_fn=dt_util.now,
             auth_context="entry_setup",
         )
+
+    _LOGGER.info(
+        "Pawfit diagnostic: stage=session_handoff outcome=%s client=%s version=0.5.3",
+        handoff_reason,
+        client.diagnostic_id,
+    )
 
     # Get trackers and create coordinator
     try:

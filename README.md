@@ -107,3 +107,11 @@ Coverage includes polling limits, outage/recovery, partial responses, reauthenti
 ## License
 
 [Apache 2.0](LICENSE)
+
+### Authentication diagnostics (v0.5.3+)
+
+If setup fails, enable debug logging under **Settings → Devices & services → Pawfit → Enable debug logging** before submitting credentials. Complete setup or **Reconfigure** once. Do not restart or reload between enabling logging and reproducing the failure. Then disable debug logging to download the log.
+
+Share every line containing `Pawfit diagnostic:` from that attempt, including `started`, `accepted`/`rejected`, and `session_handoff` lines. Include your Home Assistant and integration versions, whether this was initial setup, reconfiguration, reload or startup, and whether you use email/password or social sign-in.
+
+The temporary `client` label connects validation and setup without identifying your account. Handoff outcomes are `stored`, `reused`, `absent` or `mismatch`; absent is expected after a restart/reload. These lines exclude credentials, session tokens, account/tracker identifiers and locations. Review the downloaded log and share only the diagnostic lines: other log content may contain private information. Social sign-in is not currently supported.

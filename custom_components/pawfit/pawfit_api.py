@@ -9,6 +9,7 @@ import aiohttp
 import hashlib
 import logging
 import time
+import uuid
 from datetime import datetime, timedelta
 from .const import BASE_URL, USER_AGENT, REQUEST_TIMEOUT_SECONDS
 
@@ -65,6 +66,7 @@ class PawfitApiClient:
     def __init__(
         self, username, password, session, now_fn=None, auth_context="runtime"
     ):
+        self.diagnostic_id = uuid.uuid4().hex[:12]
         self._username = username
         self._password = password
         self._session = session
@@ -137,7 +139,7 @@ class PawfitApiClient:
             "Pawfit diagnostic: stage=%s outcome=%s http_status=%s "
             "success=%s message_id=%s data_type=%s "
             "user_id_present=%s session_id_present=%s "
-            "context=%s login_attempt=%s login_reason=%s",
+            "context=%s login_attempt=%s login_reason=%s client=%s version=0.5.3",
             stage,
             outcome,
             status,
@@ -149,6 +151,7 @@ class PawfitApiClient:
             self._auth_context,
             self._login_attempt,
             self._login_reason,
+            self.diagnostic_id,
         )
 
     async def _decode_response(self, response, stage):

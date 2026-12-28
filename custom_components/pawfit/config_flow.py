@@ -1,5 +1,7 @@
 """UI setup and credential recovery for Pawfit accounts."""
 
+import logging
+
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -8,6 +10,9 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .pawfit_api import PawfitApiClient
 from .exceptions import PawfitAuthenticationError, PawfitConnectionError, PawfitError
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class PawfitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -34,6 +39,10 @@ class PawfitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Pass a validated session to setup once, without persisting its token."""
         client = getattr(self, "_validated_client", None)
         if client is not None:
+            _LOGGER.info(
+                "Pawfit diagnostic: stage=session_handoff outcome=stored client=%s version=0.5.3",
+                client.diagnostic_id,
+            )
             self.hass.data[f"{DOMAIN}_pending_client"] = (
                 dict(user_input),
                 account_id,

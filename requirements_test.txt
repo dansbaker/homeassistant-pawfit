@@ -2,3 +2,6 @@
 pytest-homeassistant-custom-component==0.13.367
 pytest-cov==7.1.0
 ruff==0.14.3
+
+# Compatible with the retired harness Bluetooth fixture.
+habluetooth==9.0.0

@@ -202,6 +202,19 @@ async def test_validated_login_is_reused_through_real_setup(
         for r in caplog.records
     )
     assert entry.data == {"username": "a", "password": "b", "userId": "u1"}
+    stored = [
+        r.message
+        for r in caplog.records
+        if "stage=session_handoff outcome=stored" in r.message
+    ]
+    reused = [
+        r.message
+        for r in caplog.records
+        if "stage=session_handoff outcome=reused" in r.message
+    ]
+    assert len(stored) == len(reused) == 1
+    assert stored[0].split("client=")[1] == reused[0].split("client=")[1]
+    assert "version=0.5.3" in stored[0]
     assert f"{DOMAIN}_pending_client" not in hass.data
     # The handoff is single-use, not a persistent session cache.
     pawfit.reject_login = False
@@ -209,4 +222,11 @@ async def test_validated_login_is_reused_through_real_setup(
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert pawfit.count("login") == 2
+    absent = [
+        r.message
+        for r in caplog.records
+        if "stage=session_handoff outcome=absent" in r.message
+    ]
+    assert absent
+    assert absent[-1].split("client=")[1] != reused[0].split("client=")[1]
     assert entry.state == ConfigEntryState.LOADED
